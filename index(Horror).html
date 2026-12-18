@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Are You Sure?</title>
+<style>
+:root{--bg:hsl(200,45%,93%);--fg:hsl(210,30%,25%)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:Georgia,serif;overflow:hidden;transition:background .9s,color .9s}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;pointer-events:none;transform:scaleX(-1)}
+#scan{position:fixed;inset:0;pointer-events:none;opacity:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.4) 0 1px,transparent 1px 3px)}
+#vig{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(circle,transparent 30%,#000 100%)}
+main{position:relative;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:24px;text-align:center;gap:28px}
+#q{font-size:clamp(22px,6vw,34px);min-height:4em;max-width:620px;line-height:1.4;white-space:pre-wrap}
+small{display:block;max-width:460px;line-height:1.5;font-size:16px;opacity:.85}
+.row{display:flex;gap:18px}
+button{font:inherit;font-size:22px;padding:14px 36px;border:2px solid currentColor;background:transparent;color:inherit;border-radius:10px;cursor:pointer}
+button:active{transform:scale(.96)}
+#err{color:#c33;min-height:1.2em}
+#scare{position:fixed;inset:0;display:none;background:#000;z-index:9}
+#dead{position:fixed;inset:0;display:none;z-index:10;flex-direction:column;align-items:center;justify-content:center;gap:20px;color:#c00;font-size:42px}
+.glitch{animation:gl .15s steps(2) 1}
+@keyframes gl{0%{transform:translate(-8px,2px) skewX(9deg);text-shadow:5px 0 #f0f,-5px 0 #0ff;clip-path:inset(8% 0 55% 0)}50%{transform:translate(9px,-3px);text-shadow:-4px 0 #f00;clip-path:inset(50% 0 8% 0)}100%{transform:none;clip-path:none}}
+@media (prefers-reduced-motion:reduce){.glitch{animation:none}}
+</style></head><body>
+<video id="cam" playsinline muted></video><div id="scan"></div><div id="vig"></div>
+
+<main id="intro">
+  <div style="font-size:clamp(28px,8vw,44px)">Are you sure?</div>
+  <small>This game uses your camera. A still frame is sent to an AI to ask you questions about what it sees. Frames are not saved, and the game deletes them after each question. Don't show anything private.<br><br>Answer only <b>yes</b> or <b>no</b>. Lie twice and you lose.<br><br>Contains loud sound and a jumpscare. Check your volume.</small>
+  <button id="go">Allow camera and begin</button><div id="err"></div>
+</main>
+
+<main id="box" style="display:none">
+  <div id="q"></div>
+  <div class="row" id="btns" style="visibility:hidden"><button id="yes">Yes</button><button id="no">No</button></div>
+</main>
+
+<canvas id="scare"></canvas>
+<div id="dead"><div id="dt">YOU LIED.</div><button id="again" style="color:#c00">Play again</button></div>
+
+<script>
+const $=id=>document.getElementById(id), TOTAL=12;
+const scareImg=new Image();scareImg.src='jumpscare.jpg';
+let n=0,I=0,qid=null,question="",busy=false,over=false,stream,AC,humG,lastQs=[];
+
+function look(){
+  I=Math.min(1,n/(TOTAL-1));
+  const r=document.documentElement.style;
+  r.setProperty('--bg',`hsl(${200-200*I},${45+25*I}%,${93-90*I}%)`);
+  r.setProperty('--fg',`hsl(${210-210*I},${30+20*I}%,${25+62*I}%)`);
+  $('scan').style.opacity=I*.6; $('vig').style.opacity=I;
+  const c=$('cam'); c.style.opacity=I*.3; c.style.filter=`grayscale(${I}) contrast(${1+I}) hue-rotate(${I*50}deg)`;
+  if(humG) humG.gain.setTargetAtTime(.02+.14*I,AC.currentTime,.5);
+}
+setInterval(()=>{
+  if(over||!I) return;
+  if(Math.random()<I*I*.9){const b=$('box');b.classList.add('glitch');setTimeout(()=>b.classList.remove('glitch'),160)}
+  if(I>.5&&Math.random()<.12){document.body.style.filter='invert(1)';setTimeout(()=>document.body.style.filter='',60)}
+},400);
+
+function audio(){
+  AC=new (window.AudioContext||window.webkitAudioContext)();
+  const o=AC.createOscillator();o.frequency.value=50;humG=AC.createGain();humG.gain.value=.02;o.connect(humG);humG.connect(AC.destination);o.start();
+  (function beat(){
+    if(over) return;
+    if(I>.3){thump();setTimeout(thump,170)}
+    setTimeout(beat,1200-700*I);
+  })();
+}
+function thump(){
+  const d=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();
+  o.frequency.setValueAtTime(70,d);o.frequency.exponentialRampToValueAtTime(35,d+.15);
+  g.gain.setValueAtTime(.5*I,d);g.gain.exponentialRampToValueAtTime(.001,d+.2);
+  o.connect(g);g.connect(AC.destination);o.start(d);o.stop(d+.25);
+}
+function scream(){
+  const d=AC.currentTime,g=AC.createGain(),ws=AC.createWaveShaper();
+  g.gain.setValueAtTime(1,d);g.gain.exponentialRampToValueAtTime(.001,d+2.8);
+  ws.curve=new Float32Array(256).map((_,i)=>Math.tanh((i-128)/18));
+  g.connect(ws);ws.connect(AC.destination);
+  [-1,0,1].forEach(k=>{
+    const o=AC.createOscillator();o.type='sawtooth';o.detune.value=k*40;
+    o.frequency.setValueAtTime(250,d);o.frequency.exponentialRampToValueAtTime(1900,d+.2);o.frequency.exponentialRampToValueAtTime(700,d+2.7);
+    o.connect(g);o.start(d);o.stop(d+2.8);
+  });
+  const b=AC.createBuffer(1,AC.sampleRate*2.8,AC.sampleRate),a=b.getChannelData(0);
+  for(let i=0;i<a.length;i++)a[i]=Math.random()*2-1;
+  const s=AC.createBufferSource();s.buffer=b;s.connect(g);s.start(d);
+}
+
+function capture(){
+  const v=$('cam'),c=document.createElement('canvas');
+  c.width=480;c.height=Math.round(480*(v.videoHeight||360)/(v.videoWidth||480));
+  c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  return c.toDataURL('image/jpeg',.6);
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function type(t){
+  const q=$('q');q.textContent='';
+  for(const ch of t){q.textContent+=ch;await sleep(30+60*I+(Math.random()<I*.1?250:0))}
+}
+function post(u,b){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})}
+
+async function ask(){
+  busy=true;$('btns').style.visibility='hidden';$('q').textContent='...';
+  try{
+    const r=await post('/api/question',{image:capture(),n,total:TOTAL,prev:lastQs.slice(-6)});
+    const d=await r.json();if(!r.ok)throw 0;
+    qid=d.id;question=d.question;lastQs.push(question);
+    await type(question);
+  }catch(e){$('q').textContent='The connection flickers...';await sleep(3000);return ask()}
+  $('btns').style.visibility='visible';busy=false;
+}
+async function answer(a){
+  if(busy||over)return;busy=true;$('btns').style.visibility='hidden';
+  let d;try{d=await(await post('/api/answer',{id:qid,answer:a})).json()}catch(e){busy=false;$('btns').style.visibility='visible';return}
+  if(d.correct){n++;look();if(n>=TOTAL)return win();await ask()}
+  else if(d.dead){jumpscare()}
+  else{
+    const b=$('box');b.classList.add('glitch');
+    await type('Are you sure?\n\n'+question);
+    $('btns').style.visibility='visible';busy=false;
+  }
+}
+$('yes').onclick=()=>answer('yes');$('no').onclick=()=>answer('no');
+
+function stopCam(){stream&&stream.getTracks().forEach(t=>t.stop())}
+async function win(){
+  over=true;$('btns').style.visibility='hidden';
+  await type('You told the truth. Every time.');await sleep(2500);
+  await type('I was watching anyway.');stopCam();
+}
+
+function jumpscare(){
+  over=true;
+  const snap=new Image();snap.src=capture();
+  $('box').style.display='none';
+  const c=$('scare');c.style.display='block';
+  const W=c.width=innerWidth,H=c.height=innerHeight,x=c.getContext('2d'),m=Math.min(W,H);
+  scream();navigator.vibrate&&navigator.vibrate([300,80,300,80,700]);
+  const t0=performance.now();
+  (function draw(){
+    const t=(performance.now()-t0)/1000;
+    if(t>3){c.style.display='none';$('dead').style.display='flex';document.body.style.background='#000';stopCam();return}
+    x.globalCompositeOperation='source-over';
+    x.fillStyle=Math.random()<.2?'#a00':'#000';x.fillRect(0,0,W,H);
+    if(snap.complete&&snap.naturalWidth){x.globalAlpha=.4;x.drawImage(snap,0,0,W,H);x.globalAlpha=1}
+    const k=Math.min(1,t*6),z=1+.5*k+t*.15,sh=(Math.random()-.5)*28*k;
+    if(scareImg.complete&&scareImg.naturalWidth){
+      const iw=scareImg.naturalWidth,ih=scareImg.naturalHeight,sc=Math.max(W/iw,H/ih)*z;
+      x.drawImage(scareImg,W/2-iw*sc*.53+sh,H/2-ih*sc*.55+sh,iw*sc,ih*sc);
+    }
+    if(Math.random()<.15){x.fillStyle='rgba(0,0,0,.8)';x.fillRect(0,0,W,H)}
+    for(let i=0;i<7;i++){const y=Math.random()*H,h=10+Math.random()*60;x.drawImage(c,0,y,W,h,(Math.random()-.5)*80,y,W,h)}
+    if(Math.random()<.12){x.globalCompositeOperation='difference';x.fillStyle='#fff';x.fillRect(0,0,W,H)}
+    requestAnimationFrame(draw);
+  })();
+}
+$('again').onclick=()=>location.reload();
+
+$('go').onclick=async()=>{
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'}});}
+  catch(e){$('err').textContent='Camera blocked. Allow camera access in your browser to play.';return}
+  const v=$('cam');v.srcObject=stream;await v.play();
+  audio();$('intro').style.display='none';$('box').style.display='flex';look();
+  setTimeout(ask,1200);
+};
+</script></body></html>
